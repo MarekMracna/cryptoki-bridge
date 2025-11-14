@@ -7,13 +7,15 @@ use uuid::Uuid;
 use crate::{
     communicator::{AuthResponse, GroupId},
     cryptoki::bindings::{
-        CKA_ALWAYS_AUTHENTICATE, CKA_CLASS, CKA_EC_PARAMS, CKA_EC_POINT, CKA_ID, CKA_KEY_TYPE,
-        CKA_LABEL, CKA_VALUE, CKK_ECDSA, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CK_FALSE,
+        CKA_ALLOWED_MECHANISMS, CKA_ALWAYS_AUTHENTICATE, CKA_CLASS, CKA_COPYABLE, CKA_EC_PARAMS,
+        CKA_EC_POINT, CKA_EXTRACTABLE, CKA_ID, CKA_KEY_TYPE, CKA_LABEL, CKA_SIGN, CKA_SUBJECT,
+        CKA_TOKEN, CKA_VALUE, CKK_ECDSA, CKM_ECDSA, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CK_FALSE,
         CK_OBJECT_HANDLE,
     },
     cryptoki_error::CryptokiError,
     persistence::{persistence_error::PersistenceError, CryptokiRepo},
     state::{
+        handle_resolver::HandleResolver,
         object::{
             attribute::Attribute,
             cryptoki_object::{AttributeValue, CryptokiObject},
@@ -26,8 +28,6 @@ use crate::{
     },
     utils::as_der_octet_string,
 };
-
-use super::handle_resolver::HandleResolver;
 
 const NIST_P256_EC_PARAMS_DER_HEX: &str = "06082a8648ce3d030107";
 static KEYPAIR_IDENTIFIER_FROM_PUBLIC_PREFIX_LENGTH: usize = 8;
@@ -43,11 +43,8 @@ pub(crate) struct Session {
 
     object_search_iterator: Option<ObjectSearchIterator>,
 
-    // TODO: objects should be held by the token struct
     handle_resolver: HandleResolver,
 
-    // TODO: utilize token attribute
-    #[allow(dead_code)]
     token: TokenStore,
 
     encryptor: Option<Aes128>,
@@ -125,7 +122,12 @@ impl Session {
         object: Arc<dyn CryptokiObject>,
     ) -> Result<CK_OBJECT_HANDLE, PersistenceError> {
         let object_id = self.cryptoki_repo.store_object(object)?;
-        Ok(self.handle_resolver.get_or_insert_object_handle(object_id))
+        let handle = self
+            .token
+            .write()?
+            .handle_resolver_mut()
+            .get_or_insert_object_handle(object_id);
+        Ok(handle)
     }
 
     pub fn create_ephemeral_object(&mut self, object: Arc<dyn CryptokiObject>) -> CK_OBJECT_HANDLE {
@@ -138,7 +140,15 @@ impl Session {
         &mut self,
         object_handle: &CK_OBJECT_HANDLE,
     ) -> Result<Option<Arc<dyn CryptokiObject>>, PersistenceError> {
-        let Some(object_id) = self.handle_resolver.destroy_object_mapping(*object_handle) else {
+        let Some(object_id) = self
+            .handle_resolver
+            .destroy_object_mapping(*object_handle)
+            .or(self
+                .token
+                .write()?
+                .handle_resolver_mut()
+                .destroy_object_mapping(*object_handle))
+        else {
             return Ok(None);
         };
         let destroyed_object = self.ephemeral_objects.remove(&object_id);
@@ -152,7 +162,12 @@ impl Session {
         &self,
         object_handle: CK_OBJECT_HANDLE,
     ) -> Result<Option<Arc<dyn CryptokiObject>>, PersistenceError> {
-        let Some(object_id) = self.handle_resolver.get_object_id(object_handle) else {
+        let token_read = self.token.read()?;
+        let Some(object_id) = self
+            .handle_resolver
+            .get_object_id(object_handle)
+            .or_else(|| token_read.handle_resolver().get_object_id(object_handle))
+        else {
             return Ok(None);
         };
         let object = self.ephemeral_objects.get(&object_id);
@@ -177,13 +192,15 @@ impl Session {
                 .map(|(id, _)| self.handle_resolver.get_or_insert_object_handle(*id))
                 .collect::<Vec<CK_OBJECT_HANDLE>>()
                 .into_iter();
+            let mut token_write = self.token.write()?;
             self.object_search_iterator = Some(
                 self.cryptoki_repo
                     .get_objects(self.object_search.as_ref().unwrap())
                     .unwrap()
                     .iter()
-                    .map(|object| {
-                        self.handle_resolver
+                    .map(move |object| {
+                        token_write
+                            .handle_resolver_mut()
                             .get_or_insert_object_handle(*object.get_id())
                     })
                     .collect::<Vec<CK_OBJECT_HANDLE>>()
@@ -235,7 +252,9 @@ impl Session {
 
         let private_key_template = get_communicator_private_key_template(&token_label, pubkey);
         let private_key = PrivateKeyObject::from_template(private_key_template);
-        let private_key_handle = self.create_ephemeral_object(Arc::new(private_key));
+        let private_key_handle = self
+            .create_object(Arc::new(private_key))
+            .expect("private key object persistence failed");
 
         (private_key_handle, pubkey_handle)
     }
@@ -254,6 +273,7 @@ fn get_communicator_common_key_attributes(
         Attribute::from_parts(CKA_LABEL, token_label),
         Attribute::from_parts(CKA_VALUE, public_key),
         Attribute::from_parts(CKA_ID, key_identifier),
+        Attribute::from_parts(CKA_ALLOWED_MECHANISMS, CKM_ECDSA),
     ]
 }
 
@@ -263,6 +283,7 @@ fn get_communicator_public_key_template(token_label: &str, public_key: Attribute
     let ec_params = hex::decode(NIST_P256_EC_PARAMS_DER_HEX).unwrap();
     let mut attributes = vec![
         Attribute::from_parts(CKA_KEY_TYPE, CKK_ECDSA),
+        Attribute::from_parts(CKA_COPYABLE, CK_FALSE),
         Attribute::from_parts(CKA_EC_PARAMS, ec_params),
         Attribute::from_parts(CKA_EC_POINT, as_der_octet_string(&public_key)),
         Attribute::from_parts(CKA_CLASS, CKO_PUBLIC_KEY),
@@ -277,9 +298,17 @@ fn get_communicator_private_key_template(
     public_key: AttributeValue,
 ) -> Template {
     let mut common_attributes = get_communicator_common_key_attributes(token_label, public_key);
+    let ec_params = hex::decode(NIST_P256_EC_PARAMS_DER_HEX).unwrap();
     let mut attributes = vec![
-        Attribute::from_parts(CKA_ALWAYS_AUTHENTICATE, CK_FALSE),
+        Attribute::from_parts(CKA_ALWAYS_AUTHENTICATE, false),
         Attribute::from_parts(CKA_CLASS, CKO_PRIVATE_KEY),
+        Attribute::from_parts(CKA_KEY_TYPE, CKK_ECDSA),
+        Attribute::from_parts(CKA_EC_PARAMS, ec_params),
+        Attribute::from_parts(CKA_COPYABLE, false),
+        Attribute::from_parts(CKA_TOKEN, false),
+        Attribute::from_parts(CKA_SUBJECT, ""),
+        Attribute::from_parts(CKA_SIGN, true),
+        Attribute::from_parts(CKA_EXTRACTABLE, false),
     ];
     attributes.append(&mut common_attributes);
 

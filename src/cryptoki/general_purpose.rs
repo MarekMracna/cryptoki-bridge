@@ -2,8 +2,10 @@ use std::mem;
 
 use super::{
     bindings::{
-        CKR_ARGUMENTS_BAD, CKR_HOST_MEMORY, CKR_OK, CK_FUNCTION_LIST, CK_FUNCTION_LIST_PTR_PTR,
-        CK_INFO, CK_INFO_PTR, CK_RV, CK_VERSION, CK_VOID_PTR,
+        CKF_SIGN, CKM_ECDSA, CKR_ARGUMENTS_BAD, CKR_HOST_MEMORY, CKR_OK, CK_FLAGS,
+        CK_FUNCTION_LIST, CK_FUNCTION_LIST_PTR_PTR, CK_INFO, CK_INFO_PTR, CK_MECHANISM_INFO,
+        CK_MECHANISM_INFO_PTR, CK_MECHANISM_TYPE, CK_MECHANISM_TYPE_PTR, CK_RV, CK_SLOT_ID,
+        CK_ULONG_PTR, CK_VERSION, CK_VOID_PTR,
     },
     decryption::{C_Decrypt, C_DecryptInit},
     encryption::{C_Encrypt, C_EncryptInit},
@@ -13,7 +15,7 @@ use super::{
         C_CreateObject, C_DestroyObject, C_FindObjects, C_FindObjectsFinal, C_FindObjectsInit,
         C_GetAttributeValue,
     },
-    session_management::{C_CloseSession, C_Login, C_Logout, C_OpenSession},
+    session_management::{C_CloseSession, C_GetSessionInfo, C_Login, C_Logout, C_OpenSession},
     signing::{C_Sign, C_SignInit},
     slot_token::{C_GetSlotInfo, C_GetSlotList, C_GetTokenInfo},
     unsupported,
@@ -87,6 +89,53 @@ pub unsafe fn C_GetInfo(pInfo: CK_INFO_PTR) -> CK_RV {
     CKR_OK as CK_RV
 }
 
+#[cryptoki_macros::cryptoki_function]
+fn C_GetMechanismList(
+    _slotID: CK_SLOT_ID,
+    pMechanismList: CK_MECHANISM_TYPE_PTR,
+    pulCount: CK_ULONG_PTR,
+) -> CK_RV {
+    if pulCount.is_null() {
+        return CKR_ARGUMENTS_BAD as CK_RV;
+    }
+    if pMechanismList.is_null() {
+        unsafe {
+            *pulCount = 1;
+        }
+    } else {
+        if unsafe { *pulCount } != 1 {
+            return CKR_ARGUMENTS_BAD as CK_RV;
+        }
+        unsafe {
+            *pMechanismList = CKM_ECDSA as CK_MECHANISM_TYPE;
+        }
+    }
+    CKR_OK as CK_RV
+}
+
+#[cryptoki_macros::cryptoki_function]
+fn C_GetMechanismInfo(
+    _slotID: CK_SLOT_ID,
+    r#type: CK_MECHANISM_TYPE,
+    pInfo: CK_MECHANISM_INFO_PTR,
+) -> CK_RV {
+    if pInfo.is_null() {
+        return CKR_ARGUMENTS_BAD as CK_RV;
+    }
+    if r#type != CKM_ECDSA as CK_MECHANISM_TYPE {
+        return CKR_ARGUMENTS_BAD as CK_RV;
+    }
+    let info = CK_MECHANISM_INFO {
+        ulMinKeySize: 0,
+        ulMaxKeySize: 8096,
+        flags: CKF_SIGN as CK_FLAGS,
+    };
+    unsafe {
+        *pInfo = info;
+    }
+    CKR_OK as CK_RV
+}
+
 /// Obtains a pointer to the Cryptoki library’s list of function pointers
 ///
 /// # Arguments
@@ -111,15 +160,15 @@ pub unsafe fn C_GetFunctionList(ppFunctionList: CK_FUNCTION_LIST_PTR_PTR) -> CK_
         C_GetSlotList: Some(C_GetSlotList),
         C_GetSlotInfo: Some(C_GetSlotInfo),
         C_GetTokenInfo: Some(C_GetTokenInfo),
-        C_GetMechanismList: Some(unsupported::C_GetMechanismList),
-        C_GetMechanismInfo: Some(unsupported::C_GetMechanismInfo),
+        C_GetMechanismList: Some(C_GetMechanismList),
+        C_GetMechanismInfo: Some(C_GetMechanismInfo),
         C_InitToken: Some(unsupported::C_InitToken),
         C_InitPIN: Some(unsupported::C_InitPIN),
         C_SetPIN: Some(unsupported::C_SetPIN),
         C_OpenSession: Some(C_OpenSession),
         C_CloseSession: Some(C_CloseSession),
         C_CloseAllSessions: Some(unsupported::C_CloseAllSessions),
-        C_GetSessionInfo: Some(unsupported::C_GetSessionInfo),
+        C_GetSessionInfo: Some(C_GetSessionInfo),
         C_GetOperationState: Some(unsupported::C_GetOperationState),
         C_SetOperationState: Some(unsupported::C_SetOperationState),
         C_Login: Some(C_Login),

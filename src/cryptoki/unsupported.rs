@@ -54,22 +54,6 @@ macro_rules! unsupported{
 }
 
 unsupported!(
-    C_GetMechanismList(
-        slotID: CK_SLOT_ID,
-        pMechanismList: CK_MECHANISM_TYPE_PTR,
-        pulCount: CK_ULONG_PTR,
-    )
-);
-
-unsupported!(
-    C_GetMechanismInfo(
-        slotID: CK_SLOT_ID,
-        type_: CK_MECHANISM_TYPE,
-        pInfo: CK_MECHANISM_INFO_PTR,
-    )
-);
-
-unsupported!(
     C_InitToken(
         slotID: CK_SLOT_ID,
         pPin: CK_UTF8CHAR_PTR,
@@ -98,10 +82,6 @@ unsupported!(
 
 unsupported!(
     C_CloseAllSessions(slotID: CK_SLOT_ID)
-);
-
-unsupported!(
-    C_GetSessionInfo(hSession: CK_SESSION_HANDLE, pInfo: CK_SESSION_INFO_PTR)
 );
 
 unsupported!(

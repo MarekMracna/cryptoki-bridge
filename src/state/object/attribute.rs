@@ -1,7 +1,7 @@
 use derive_new::new;
 
 use crate::cryptoki::{
-    bindings::{CK_ATTRIBUTE, CK_ATTRIBUTE_TYPE},
+    bindings::{CK_ATTRIBUTE, CK_ATTRIBUTE_TYPE, CK_KEY_TYPE},
     utils::FromPointer,
 };
 use crate::state::object::cryptoki_object::AttributeValue;
@@ -62,8 +62,30 @@ impl ToAttributeValue for u32 {
     }
 }
 
+impl ToAttributeValue for CK_KEY_TYPE {
+    fn to_attribute_value(self) -> AttributeValue {
+        self.to_le_bytes().to_vec()
+    }
+}
+
 impl ToAttributeValue for &str {
     fn to_attribute_value(self) -> AttributeValue {
         self.as_bytes().to_vec()
+    }
+}
+
+impl ToAttributeValue for &[u8] {
+    fn to_attribute_value(self) -> AttributeValue {
+        self.to_vec()
+    }
+}
+
+impl ToAttributeValue for bool {
+    fn to_attribute_value(self) -> AttributeValue {
+        if self {
+            vec![1]
+        } else {
+            vec![0]
+        }
     }
 }

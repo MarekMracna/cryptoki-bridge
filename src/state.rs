@@ -1,3 +1,4 @@
+mod handle_resolver;
 pub(crate) mod object;
 pub(crate) mod session;
 pub(crate) mod slots;

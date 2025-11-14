@@ -2,7 +2,8 @@ use crate::state::StateAccessor;
 
 use super::bindings::{
     CKR_ARGUMENTS_BAD, CKR_OK, CK_FLAGS, CK_NOTIFY, CK_RV, CK_SESSION_HANDLE,
-    CK_SESSION_HANDLE_PTR, CK_SLOT_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR_PTR, CK_VOID_PTR,
+    CK_SESSION_HANDLE_PTR, CK_SESSION_INFO_PTR, CK_SLOT_ID, CK_ULONG, CK_USER_TYPE,
+    CK_UTF8CHAR_PTR, CK_VOID_PTR,
 };
 
 /// Opens a session between an application and a token in a particular slot
@@ -34,6 +35,22 @@ pub unsafe fn C_OpenSession(
     };
     unsafe {
         *phSession = session_handle;
+    }
+    CKR_OK as CK_RV
+}
+
+#[cryptoki_macros::cryptoki_function]
+pub fn C_GetSessionInfo(hSession: CK_SESSION_HANDLE, pInfo: CK_SESSION_INFO_PTR) -> CK_RV {
+    if pInfo.is_null() {
+        return CKR_ARGUMENTS_BAD as CK_RV;
+    }
+    let state_accessor = StateAccessor::new();
+    let session_info = match state_accessor.get_session_info(&hSession) {
+        Ok(info) => info,
+        Err(err) => return err.into_ck_rv(),
+    };
+    unsafe {
+        *pInfo = session_info;
     }
     CKR_OK as CK_RV
 }

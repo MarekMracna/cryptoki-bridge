@@ -7,7 +7,8 @@ use crate::{
         EnvConfiguration,
     },
     cryptoki::bindings::{
-        CK_OBJECT_HANDLE, CK_SESSION_HANDLE, CK_SLOT_ID, CK_SLOT_INFO, CK_TOKEN_INFO,
+        CKF_RW_SESSION, CKF_SERIAL_SESSION, CKS_RW_SO_FUNCTIONS, CK_FLAGS, CK_OBJECT_HANDLE,
+        CK_SESSION_HANDLE, CK_SESSION_INFO, CK_SLOT_ID, CK_SLOT_INFO, CK_STATE, CK_TOKEN_INFO,
     },
     cryptoki_error::CryptokiError,
     persistence::SqliteCryptokiRepo,
@@ -295,6 +296,26 @@ impl StateAccessor {
             .ok_or(CryptokiError::CryptokiNotInitialized)?;
         sessions.close_session(session_handle);
         Ok(())
+    }
+
+    pub(crate) fn get_session_info(
+        &self,
+        session_handle: &CK_SESSION_HANDLE,
+    ) -> Result<CK_SESSION_INFO, CryptokiError> {
+        let sessions = SESSIONS.read()?;
+        let session = sessions
+            .as_ref()
+            .ok_or(CryptokiError::CryptokiNotInitialized)?
+            .get_session(session_handle)
+            .ok_or(CryptokiError::SessionHandleInvalid)?;
+        _ = session;
+        let session_info = CK_SESSION_INFO {
+            slotID: 1,
+            state: CKS_RW_SO_FUNCTIONS as CK_STATE,
+            flags: (CKF_RW_SESSION | CKF_SERIAL_SESSION) as CK_FLAGS,
+            ulDeviceError: 0,
+        };
+        Ok(session_info)
     }
 
     pub(crate) fn create_object(

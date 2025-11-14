@@ -6,6 +6,7 @@ use crate::{
         CKF_TOKEN_INITIALIZED, CKF_TOKEN_PRESENT, CK_CHAR, CK_FLAGS, CK_SLOT_INFO, CK_TOKEN_INFO,
         CK_VERSION,
     },
+    state::handle_resolver::HandleResolver,
 };
 
 static LABEL_PREFIX: &str = "Meesign: ";
@@ -20,12 +21,17 @@ pub(crate) trait Token: Sync + Send {
     fn get_label(&self) -> &str;
 
     fn get_slot_info(&self) -> CK_SLOT_INFO;
+
+    fn handle_resolver(&self) -> &HandleResolver;
+
+    fn handle_resolver_mut(&mut self) -> &mut HandleResolver;
 }
 
 #[derive(Default)]
 pub(crate) struct MeesignToken {
     group_id: GroupId,
     name: String,
+    handle_resolver: HandleResolver,
 }
 
 impl Token for MeesignToken {
@@ -70,6 +76,14 @@ impl Token for MeesignToken {
 
     fn get_label(&self) -> &str {
         &self.name
+    }
+
+    fn handle_resolver(&self) -> &HandleResolver {
+        &self.handle_resolver
+    }
+
+    fn handle_resolver_mut(&mut self) -> &mut HandleResolver {
+        &mut self.handle_resolver
     }
 }
 
@@ -116,6 +130,7 @@ impl From<Group> for MeesignToken {
         Self {
             name: value.get_name().into(),
             group_id: value.get_group_id().to_owned(),
+            handle_resolver: HandleResolver::default(),
         }
     }
 }
