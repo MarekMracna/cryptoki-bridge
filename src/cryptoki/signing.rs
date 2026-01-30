@@ -96,7 +96,7 @@ pub unsafe fn C_Sign(
         ) {
             Ok(response) => response,
             Err(err) => {
-                println!("Authentication request failed.");
+                eprintln!("Authentication request failed.");
                 return err.into_ck_rv();
             }
         };

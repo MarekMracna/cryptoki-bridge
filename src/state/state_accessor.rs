@@ -235,7 +235,7 @@ impl StateAccessor {
             .as_mut()
             .ok_or(CryptokiError::CryptokiNotInitialized)?;
         let response = runtime.block_on(async move {
-            println!("Waiting for authentication response...");
+            eprintln!("Waiting for authentication response...");
             let task_id = communicator
                 .send_auth_request(group_id, data, request_originator)
                 .await?;
